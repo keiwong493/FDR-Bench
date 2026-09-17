@@ -4,33 +4,25 @@
 
 FDR Bench is an R implementation for benchmarking false discovery rate (FDR) controlled variable selection in high dimensional proteomics survival analysis.
 
-The study compares four frameworks: knockoff (KO), multiple knockoff (MKO), data splitting (DS), and multiple data splitting (MDS). Each is combined with six penalized Cox regression learners: Lasso, elastic net, adaptive Lasso, adaptive elastic net, MCP, and SCAD. Simulations preserve realistic protein correlation by sampling from an empirical UK Biobank Pharma Proteomics Project covariance structure. Performance is assessed using empirical FDR, statistical power, and runtime across 36 survival data scenarios.
+The workflow first screens proteins using marginal Cox regression with BH or BY adjustment, then applies knockoff (KO), multiple knockoff (MKO), data splitting (DS), or multiple data splitting (MDS) for multivariable selection. Each method supports Lasso, elastic net, adaptive Lasso, adaptive elastic net, MCP, and SCAD penalties. The repository also provides functions for simulating correlated proteomics data, comparing selection performance, and evaluating selected protein panels with Cox prediction models.
 
 ![FDR Bench study design](figures/Figure1.png)
 
 ## Repo Contents
 
 1. `R/00_packages.R` checks and loads the required R packages.
-2. `R/fdr_methods.R` provides BH/BY prescreening plus KO, MKO, DS, and MDS selection. All principal function arguments have `@param` documentation in the code.
-3. `R/simulation.R` provides protein covariance sampling, sparse effect generation, survival time generation, censoring, and the article's 36 scenario grid.
-4. `R/evaluation.R` evaluates selected panels in train and test survival prediction and provides BH, BY, Lasso, and all protein baselines.
+2. `R/fdr_methods.R` provides marginal Cox screening, knockoff generation, penalized Cox models, and the four FDR selection methods.
+3. `R/simulation.R` generates correlated protein matrices, sparse effects, and censored survival outcomes, and evaluates selection performance.
+4. `R/evaluation.R` compares selected protein panels with BH, BY, Lasso, and all protein baselines using separate training and test data.
 5. `R/load_all.R` loads the complete implementation from the repository root.
-6. `scripts/01_quick_start.R` is a fully reproducible simulated example for all four FDR methods.
-7. `scripts/02_article_simulation.R` runs one replicate of a main article simulation scenario.
-8. `scripts/03_real_data_analysis.R` is a template function for one real proteomics survival outcome.
+6. `scripts/01_quick_start.R` generates example data and runs all four FDR methods.
+7. `scripts/02_article_simulation.R` runs a simulation replicate from a predefined scenario grid.
+8. `scripts/03_real_data_analysis.R` provides a wrapper for protein selection and prediction evaluation for one survival outcome.
 9. `figures/Figure1.png` is the study design schematic.
-
-## Workflow
-
-1. Prepare a numeric protein matrix `X`, observed follow up time `time`, and event indicator `status`.
-2. Use marginal Cox BH or BY adjustment to prescreen proteins at `fdr_pre`.
-3. Apply KO, MKO, DS, or MDS to the prescreened proteins at `fdr_target`.
-4. For simulations, repeat this analysis across the article's scenario grid and evaluate empirical FDR and power.
-5. For real data, keep feature selection separate from train/test prediction evaluation.
 
 ## Installation
 
-FDR Bench requires R 4.4 or later. Install the dependencies once:
+Install the required R packages:
 
 ```r
 install.packages(c(
@@ -44,154 +36,184 @@ Clone the repository, change into the repository root, and load the implementati
 source("R/load_all.R")
 ```
 
-## Example Data
+## Workflow
 
-The repository does not include restricted UK Biobank data. `scripts/01_quick_start.R` instead creates a small correlated protein matrix and a censored survival outcome, allowing the entire workflow to run without external files:
+### Step 1: Prepare the inputs
 
-```r
-source("scripts/01_quick_start.R")
-```
+The selection functions use a protein matrix and a survival outcome aligned by participant:
 
-or
+1. `X`: Numeric matrix with participants in rows and proteins in columns. Values must be finite. Column names identify the proteins in the output.
+2. `time`: Numeric vector of positive, finite observed follow up times, with one value per row of `X`.
+3. `status`: Event indicator vector, with `1` for an event and `0` for censoring.
+4. `X_cov`: Optional numeric covariate matrix with the same rows as `X`. Categorical covariates should be encoded as numeric indicator columns. Use `NULL` for no adjustment covariates.
 
-```bash
-Rscript scripts/01_quick_start.R
-```
+Use the same participant order in all inputs. Covariates are included in marginal Cox screening and retained without penalization in the multivariable selection models.
 
-The script returns one selection object for each of KO, MKO, DS, and MDS, together with empirical FDR, power, number selected, and runtime.
+### Step 2: Select proteins with one of four FDR methods
 
-## Quick Start
+`run_fdr_selection()` performs marginal Cox screening followed by the method selected through `fdr_method`. Proteins enter the multivariable analysis when their adjusted screening p values are below `fdr_pre`. At least two proteins must pass this screening step.
 
-Given a protein matrix `X`, follow up times `time`, and event indicators `status`, run the shared selection interface:
-
-```r
-result <- run_fdr_selection(
-  X = X,
-  time = time,
-  status = status,
-  fdr_method = "mds",
-  M = 10,
-  fdr_target = 0.10,
-  preselection = "BH",
-  fdr_pre = 0.20,
-  prop = 0.80,
-  aggregation = "times",
-  offset = 0,
-  penalty = "alasso",
-  criterion = "bic",
-  seed = 2026
-)
-
-result$selected_features
-```
-
-`X_cov` may be supplied as an optional adjustment covariate matrix. Its columns are included in Cox models without penalization.
-
-## Main Function Inputs
-
-### `run_fdr_selection()`
-
-**`X`** is a numeric `n × p` protein matrix. Participants are rows and proteins are columns. Protein names are retained in `selected_features`.
-
-**`time`** is the positive observed follow up time for each participant. **`status`** is the event indicator, with `1` for an event and `0` for censoring.
-
-**`X_cov`** is an optional numeric adjustment covariate matrix. **`fdr_method`** selects `"ko"`, `"mko"`, `"ds"`, or `"mds"`.
-
-**`fdr_target`** is the nominal final FDR level, set to `0.10` in the article. **`preselection`** selects marginal `"BH"` or `"BY"` adjustment, while **`fdr_pre`** sets the prescreening FDR level, set to `0.20` in the article.
-
-**`penalty`** selects `"lasso"`, `"enet"`, `"alasso"`, `"aenet"`, `"mcp"`, or `"scad"`. **`criterion`** selects `"bic"` or `"aic"` for penalty tuning. **`seed`** controls reproducible splitting and knockoff generation.
-
-### KO and MKO arguments
-
-**`knockoff_method`** selects `"Model-X"`, `"Fixed-X"`, or the correlation aware `"SCIT"` construction. **`corr_max`** is the SCIT clustering threshold and is ignored by Model X and Fixed X.
-
-**`offset`** is the threshold numerator offset. `0` matches the article analysis and `1` is more conservative. **`M`** is the number of repeated knockoff constructions for MKO.
-
-### DS and MDS arguments
-
-**`prop`** is the fraction of events and censored observations assigned to the penalized Cox screening split. **`aggregation`** selects the mirror statistic: `"times"`, `"min"`, or `"plus"`.
-
-**`offset`** is the threshold numerator offset. `0` matches the article analysis and `1` is more conservative. **`M`** is the number of repeated data splits for MDS.
-
-## Four FDR Methods
-
-Each method is available through `run_fdr_selection()`.
+**KO** fits a penalized Cox model to the original proteins and their knockoff copies. It calculates the difference between their absolute coefficients and selects proteins using an adaptive threshold.
 
 ```r
 ko <- run_fdr_selection(
-  X, time, status,
+  X = X, time = time, status = status,
   fdr_method = "ko",
   knockoff_method = "Model-X",
-  offset = 0,
-  penalty = "alasso"
+  fdr_target = 0.05,
+  penalty = "lasso"
 )
+```
 
+**MKO** performs repeated knockoff analyses and combines their selections through normalized inclusion rates. Each selected protein receives a weight equal to the reciprocal of the number selected in that run; these weights are averaged across runs before aggregation.
+
+```r
 mko <- run_fdr_selection(
-  X, time, status,
+  X = X, time = time, status = status,
   fdr_method = "mko",
   M = 10,
   knockoff_method = "Model-X",
-  offset = 0,
-  penalty = "alasso"
+  fdr_target = 0.05,
+  penalty = "lasso"
 )
+```
 
+**DS** partitions participants into two subsets, stratified by event status. It screens proteins using penalized Cox regression on the first subset and estimates their coefficients using unpenalized Cox regression on the second. The paired coefficients form mirror statistics for adaptive thresholding.
+
+```r
 ds <- run_fdr_selection(
-  X, time, status,
+  X = X, time = time, status = status,
   fdr_method = "ds",
-  prop = 0.80,
+  prop = 2 / 3,
   aggregation = "times",
-  offset = 0,
-  penalty = "alasso"
+  fdr_target = 0.05,
+  penalty = "lasso"
 )
+```
 
+**MDS** repeats the DS procedure with different random partitions and aggregates selections using normalized inclusion rates.
+
+```r
 mds <- run_fdr_selection(
-  X, time, status,
+  X = X, time = time, status = status,
   fdr_method = "mds",
   M = 10,
-  prop = 0.80,
+  prop = 2 / 3,
   aggregation = "times",
-  offset = 0,
-  penalty = "alasso"
+  fdr_target = 0.05,
+  penalty = "lasso"
 )
 ```
 
-1. **KO** generates one knockoff copy per protein and selects proteins whose penalized Cox importance exceeds that of their knockoff.
-2. **MKO** repeats KO `M` times and aggregates discoveries by inclusion rate for more stable selection.
-3. **DS** fits penalized Cox screening on one split and unpenalized Cox estimation on the other. Their agreement forms a mirror statistic.
-4. **MDS** repeats DS `M` times and aggregates split specific discoveries by inclusion rate. MDS with AdaLasso provides the recommended article workflow.
+The examples use the same interface. Supply `X_cov = covariates` to include adjustment covariates, and use the following arguments to configure the analysis.
 
-All results contain `selected_features`, `selected_index`, `screened_index`, and `elapsed_minutes`. KO and DS also return the adaptive threshold. MKO and MDS return `inclusion_rate`.
+**Shared arguments**
 
-## Reproducible Simulation
+1. `fdr_method`: Selection method, chosen from `"ko"`, `"mko"`, `"ds"`, and `"mds"`.
+2. `fdr_target`: Nominal FDR target, strictly between `0` and `1`. For MKO and MDS, it is used for each run and for the final inclusion rate aggregation.
+3. `preselection`: Adjustment of marginal Cox p values, either `"BH"` for Benjamini–Hochberg or `"BY"` for Benjamini–Yekutieli.
+4. `fdr_pre`: Adjusted p value cutoff for marginal screening, between `0` and `1`.
+5. `penalty`: Cox penalty, chosen from `"lasso"` (Lasso), `"enet"` (elastic net), `"alasso"` (adaptive Lasso), `"aenet"` (adaptive elastic net), `"mcp"` (minimax concave penalty), and `"scad"` (smoothly clipped absolute deviation).
+6. `criterion`: Information criterion for selecting the regularization level, either `"bic"` or `"aic"`.
+7. `alpha_grid`: Numeric vector of candidate mixing values for elastic net and adaptive elastic net. Values range from `0` for ridge to `1` for Lasso. Other penalties do not use this argument.
+8. `offset`: Value added to the numerator of the estimated false discovery proportion during thresholding. Choose `0` for no addition or `1` for a more conservative threshold.
+9. `seed`: Integer random seed controlling knockoff generation or data partitioning.
+10. `M`: Positive integer giving the number of knockoff analyses for MKO or data splits for MDS. KO and DS do not use this argument.
 
-`article_scenarios()` reproduces the 36 unique combinations of signal variance, censoring, effect distribution, survival distribution, and ExpGamma shape.
+**KO and MKO arguments**
+
+1. `knockoff_method`: Knockoff construction, chosen from `"Model-X"`, `"Fixed-X"`, and `"SCIT"`. These call the second order, fixed design, and local SCIT generators, respectively.
+2. `corr_max`: Correlation threshold used to form clusters in the SCIT construction. Other knockoff generators do not use this argument.
+
+**DS and MDS arguments**
+
+1. `prop`: Fraction of participants assigned to the penalized Cox screening subset, strictly between `0` and `1`. Sampling is performed separately within the event and censored groups; the remainder forms the estimation subset.
+2. `aggregation`: Mirror statistic construction. `"times"` uses the product of the coefficient magnitudes, `"min"` uses twice their minimum, and `"plus"` uses their sum. Each magnitude is multiplied by the sign of the product of the two coefficients.
+
+The underlying functions `ko_fdr()`, `mko_fdr()`, `ds_fdr()`, and `mds_fdr()` apply the corresponding method directly to the supplied protein matrix without marginal BH or BY screening.
+
+### Step 3: Inspect the selection results
+
+`run_fdr_selection()` returns a list containing the selected proteins and method specific statistics:
 
 ```r
-source("scripts/02_article_simulation.R")
+mds$selected_features
+mds$selected_index
+mds$inclusion_rate
+```
 
-scenario_result <- run_article_scenario(
+1. `selected_features`: Names of selected proteins. Generated names are used when `X` has no column names.
+2. `selected_index`: Column indices of selected proteins in the original `X` matrix.
+3. `screened_index`: Column indices in `X` that passed marginal screening.
+4. `selected`: Selected column indices within the screened matrix.
+5. `W`: Signed feature statistics for the screened proteins. KO and DS return a vector; MKO and MDS return a matrix with repetitions in rows and proteins in columns.
+6. `threshold`: Adaptive selection threshold for KO and DS.
+7. `inclusion_rate`: Normalized inclusion rates for MKO and MDS, in the order of `screened_index`.
+8. `method`: Method code used for selection.
+9. `elapsed_minutes`: Elapsed time for marginal screening and multivariable selection.
+
+### Step 4: Compare methods with simulated data
+
+`simulate_survival_data()` generates a correlated protein matrix, sparse effects, and a censored survival outcome from a supplied reference covariance matrix.
+
+```r
+simulated_data <- simulate_survival_data(
   empirical_covariance = empirical_covariance,
-  scenario = 1,
-  replicate = 1,
-  methods = c("mko", "mds"),
-  M = 10
+  n = 500,
+  p = 40,
+  signal_proportion = 0.15,
+  signal_variance = 0.8,
+  censoring_rate = 0.3,
+  beta_distribution = "laplace",
+  survival_distribution = "expgamma",
+  kappa = 0.8,
+  seed = 2026
 )
 ```
 
-The complete study uses `n = 20,000`, `p = 500`, a 5% signal proportion, and 50 replicates per scenario. Run a smaller configuration first to validate the local environment.
+1. `empirical_covariance`: Square reference covariance matrix describing protein dependence, with at least `p` rows and columns.
+2. `n` and `p`: Numbers of simulated participants and proteins.
+3. `signal_proportion`: Fraction of proteins assigned nonzero effects.
+4. `signal_variance`: Target fraction of variance attributable to the protein linear predictor on the log survival time scale, strictly between `0` and `1`.
+5. `censoring_rate`: Fraction of participants randomly assigned censoring, from `0` up to but not including `1`.
+6. `beta_distribution`: Distribution of nonzero effects, either `"gaussian"` or `"laplace"`.
+7. `survival_distribution`: Survival generator, either `"weibull"` or `"expgamma"`.
+8. `kappa`: Positive Gamma shape parameter for `"expgamma"`; use `0` for the Weibull generator.
+9. `location`: Location parameter on the log survival time scale.
+10. `seed`: Integer random seed for simulation.
 
-## Real Data Analysis
+The function returns `X`, `time`, `status`, nonzero effect indices in `true_index`, protein names in `true_features`, the coefficient vector `beta`, and the simulation settings in `parameters`.
 
-The real data workflow performs FDR controlled panel selection on two thirds of participants, then divides the remainder into training and test subsets for Cox prediction. It compares MKO and MDS panels with BH, BY, BIC selected Lasso, and the all protein baseline.
+`run_simulation_replicate()` applies combinations of FDR methods and Cox penalties to one simulated dataset:
 
 ```r
-source("scripts/03_real_data_analysis.R")
+comparison <- run_simulation_replicate(
+  simulated_data = simulated_data,
+  methods = c("ko", "mko", "ds", "mds"),
+  penalties = c("lasso", "alasso"),
+  M = 3,
+  seed = 2026
+)
 
-real_result <- run_article_real_data_analysis(
-  proteomics = X,
+comparison
+```
+
+`simulated_data` is the output of `simulate_survival_data()`. `methods` and `penalties` specify the combinations to compare. The remaining arguments, `M`, `fdr_target`, `fdr_pre`, `knockoff_method`, `prop`, `aggregation`, `offset`, `criterion`, and `seed`, configure selection as described above.
+
+The returned data frame contains `method`, `penalty`, `FDR`, `Power`, `Selected`, `Runtime_min`, and `Error`. For a single replicate, `FDR` records the false discovery proportion; its average across replicates estimates FDR. `Power` is the proportion of true signals selected. Failed combinations retain an error message and missing performance values.
+
+`article_scenarios()` lists predefined combinations of simulation settings. `run_article_scenario()` in `scripts/02_article_simulation.R` runs a row from this grid, with `scenario` identifying the row and `replicate` setting the simulation seed.
+
+### Step 5: Evaluate protein panels in survival prediction
+
+`run_real_data_benchmark()` partitions participants into selection, training, and test subsets, stratified by event status. It selects proteins on the selection subset, fits Cox prediction models on the training subset, and evaluates them on the test subset. The comparison includes the requested FDR methods, marginal BH and BY selection, Lasso tuned by BIC, and all proteins.
+
+```r
+real_result <- run_real_data_benchmark(
+  X = X,
   time = time,
   status = status,
-  covariates = X_cov,
+  methods = c("mko", "mds"),
   seed = 1
 )
 
@@ -199,9 +221,46 @@ real_result$MDS$selection$selected_features
 real_result$MDS$evaluation
 ```
 
+1. `X`, `time`, and `status`: Protein matrix and survival outcome as described in Step 1.
+2. `X_cov`: Optional covariates used for FDR selection and marginal BH/BY selection. Prediction models use the selected proteins.
+3. `methods`: Character vector of FDR methods to compare, chosen from `"ko"`, `"mko"`, `"ds"`, and `"mds"`.
+4. `selection_fraction`: Fraction of all participants reserved for feature selection, strictly between `0` and `1`.
+5. `training_fraction`: Fraction of the remaining participants used for prediction model training, strictly between `0` and `1`. The rest form the test subset.
+6. `M`, `fdr_target`, `fdr_pre`, and `penalty`: Repetition count, final FDR target, marginal screening cutoff, and Cox penalty for FDR selection.
+7. `seed`: Integer random seed for participant partitions and stochastic selection.
+
+The result is a named list with one entry per method. Each FDR entry contains `selection` and `evaluation`; baseline entries contain `selected_index` and `evaluation`. Evaluation fields include the number selected, concordance index, its confidence interval, and `RMSE`. The latter compares scaled observed times with inverted scaled Cox risk scores, using min max scaling for both quantities.
+
+For existing training and test datasets, `evaluate_cox_panel()` accepts `selected_index`, `X_train`, `time_train`, `status_train`, `X_test`, `time_test`, and `status_test`. Protein columns must match between `X_train` and `X_test`.
+
+## Example Data
+
+`scripts/01_quick_start.R` generates synthetic protein and survival data, runs all four FDR methods, and prints their selection performance. It requires no external data files.
+
+```r
+source("scripts/01_quick_start.R")
+
+results$MDS$selected_features
+summary
+```
+
+The same example can be run from a terminal:
+
+```bash
+Rscript scripts/01_quick_start.R
+```
+
+Sourcing the script also creates `empirical_covariance` and `simulated_data`, which can be reused in the simulation examples. To try the selection or prediction examples with these data, define:
+
+```r
+X <- simulated_data$X
+time <- simulated_data$time
+status <- simulated_data$status
+```
+
 ## Dependencies
 
-The core implementation uses R packages `MASS`, `Matrix`, `mvtnorm`, `survival`, `ncvreg`, `glmnet`, and `knockoff`. All are checked by `load_fdrbench_packages()` when `R/load_all.R` is sourced.
+The implementation has been run with R 4.4.1 and uses `MASS`, `Matrix`, `mvtnorm`, `survival`, `ncvreg`, `glmnet`, and `knockoff`. Sourcing `R/load_all.R` checks and loads these packages before loading the functions.
 
 ## Data Availability
 
